@@ -25,7 +25,10 @@ def load_env():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     k, v = line.split("=", 1)
-                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+                    k, v = k.strip(), v.strip().strip('"').strip("'").strip()
+                    while v.upper().startswith(k.upper() + "="):   # "KEY=KEY=value" pasted by mistake
+                        v = v[len(k) + 1:].strip().strip('"').strip("'").strip()
+                    os.environ.setdefault(k, v)
     url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key or "PASTE" in key:
