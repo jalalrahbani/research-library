@@ -169,6 +169,7 @@ research-library/                 (GitHub repository)
 │   ├── migrations/002_monthly_schedule.sql  server-only secrets, optional monthly API job
 │   ├── migrations/003_aspects_regions_year.sql  taxonomy + auto-classifier
 │   ├── migrations/004_tagging_improvements.sql  cleaner tile descriptions, years from file names
+│   ├── migrations/005_invite_only_signup.sql    invite-only accounts (auth hook) + hardening
 │   └── functions/analyst/index.ts  optional web analyst (Claude API)
 ├── online_sync/                  copied into the library folder on the PC
 │   ├── push_to_supabase.py       PC -> online sync (two passes)
@@ -176,7 +177,16 @@ research-library/                 (GitHub repository)
 │   ├── monthly_backup.py         online -> PC backup
 │   ├── daily_job.py              daily scheduled run: push, then backup check
 │   ├── run_push.bat / setup_schedule.bat   double-click launchers (manual push / register the daily task)
+│   ├── move_secret_key.bat       moves .env out of OneDrive to %USERPROFILE%\.research-library
 │   └── .env.example              template for the secret key (real .env never leaves the PC)
 ├── docs/                         this documentation
 └── .github/workflows/keepalive.yml
 ```
+
+## 8. Security model
+
+- **Invite-only accounts.** The Supabase Auth hook `public.hook_before_user_created` (migration 005, enabled under Authentication → Auth Hooks) refuses to create an account for any e-mail that is not in `allowed_users`. Strangers cannot create even an empty account; they see "This library is invite-only".
+- **Row Level Security on every table.** Even a signed-in user reads nothing unless `is_member()` is true; only admins (`is_admin()`) change the access list, settings or tags.
+- **Private file bucket.** Originals are downloaded through short-lived signed links, only by members.
+- **Public code, private data.** The website and the publishable key are public by design; they give no access by themselves.
+- **Secret key stays on one PC.** The service-role key lives in `%USERPROFILE%\.research-library\.env`, outside OneDrive and GitHub, readable only by the Windows account.

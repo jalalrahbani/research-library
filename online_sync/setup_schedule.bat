@@ -16,7 +16,7 @@ if not defined PYW (
   pause
   exit /b 1
 )
-if not exist ".env" (
+if not exist ".env" if not exist "%USERPROFILE%\.research-library\.env" (
   echo Missing .env file. Copy .env.example to .env and paste the Supabase URL and secret key.
   pause
   exit /b 1

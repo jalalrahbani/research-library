@@ -34,7 +34,8 @@ Website → Admin → *Organisation context for the AI*. Claude reads it before 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `run_push.bat`: "Missing .env file" | `.env` not created | copy `.env.example` to `.env`, fill in the URL and secret key |
+| `run_push.bat`: "Missing .env file" | `.env` not created | copy `.env.example` to `%USERPROFILE%\.research-library\.env` (outside OneDrive) and fill in the URL and secret key |
+| A new person can't sign in: "This library is invite-only" | their e-mail is not on the access list | Website → Admin → add their e-mail first, then they request the sign-in link |
 | `getaddrinfo failed` / `your-project.supabase.co` | URL line not edited | `SUPABASE_URL=https://elcejxlryrzdpsmitcle.supabase.co` |
 | `connection forcibly closed` | internet drop | the script retries 8 times; if it still stops, run it again (it resumes) |
 | "file over 50 MB" | Free plan limit | the text is still searchable; upgrade Supabase to Pro to upload it |

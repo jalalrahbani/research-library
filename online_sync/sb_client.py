@@ -1,7 +1,13 @@
-"""Small Supabase client (REST + Storage) used by the sync and backup scripts.
+r"""Small Supabase client (REST + Storage) used by the sync and backup scripts.
 
-Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from online_sync/.env (or the environment).
+Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from a private .env file (or the environment).
 The service-role / secret key bypasses the access rules: keep .env private, never upload it.
+
+WHERE THE .env FILE LIVES (first one found wins)
+    1. %USERPROFILE%\.research-library\.env   <- recommended: outside OneDrive, so the secret key
+                                                is never copied to the cloud or shared with the folder.
+                                                move_secret_key.bat moves it there in one click.
+    2. online_sync\.env                         <- old location, inside the OneDrive library folder.
 """
 import os
 import sys
@@ -18,10 +24,17 @@ DB_PATH = os.path.join(LIB_DIR, "data", "library.db")
 DOCS_DIR = os.path.join(LIB_DIR, "documents")
 BACKUP_DIR = os.path.join(LIB_DIR, "backups")
 BUCKET = "library"
+SAFE_ENV = os.path.join(os.path.expanduser("~"), ".research-library", ".env")   # outside OneDrive
+OLD_ENV = os.path.join(HERE, ".env")                                            # inside OneDrive
+
+
+def env_path():
+    """The .env file in use: the safe location first, the old one as a fallback."""
+    return SAFE_ENV if os.path.exists(SAFE_ENV) else OLD_ENV
 
 
 def load_env():
-    path = os.path.join(HERE, ".env")
+    path = env_path()
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh:
             for line in fh:
@@ -35,7 +48,7 @@ def load_env():
     url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key or "PASTE" in key:
-        sys.exit("Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: fill in online_sync/.env first.")
+        sys.exit(f"Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY: fill in {SAFE_ENV} (or online_sync\\.env) first.")
     return url, key
 
 
