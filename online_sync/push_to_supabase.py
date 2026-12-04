@@ -119,6 +119,26 @@ def needs_file(d, prev):
             or abs((prev["src_mtime"] or 0) - (d["mtime"] or 0)) >= 1)
 
 
+# ------------------------------------------------------------------------- one run at a time
+def single_run_lock():
+    """Stop if another push is already running (e.g. the daily task while you run run_push.bat).
+    The operating system releases the lock automatically when the process ends, even on a crash."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".push.lock")
+    fh = open(path, "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("Another push is already running. Nothing to do; it will be picked up next time.")
+        sys.exit(0)
+    return fh            # keep the file open (and locked) until the script ends
+
+
 # ------------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -128,6 +148,7 @@ def main():
     ap.add_argument("--keep-deleted", action="store_true", help="do not remove sources deleted locally")
     ap.add_argument("--dry-run", action="store_true", help="show what would change, send nothing")
     a = ap.parse_args()
+    _lock = single_run_lock()  # noqa: F841  (held until the end of the run)
     t0 = time.time()
 
     # 1. Rescan --------------------------------------------------------------------

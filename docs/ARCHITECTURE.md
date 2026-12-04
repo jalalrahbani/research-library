@@ -152,8 +152,8 @@ The signature (`sig`) is an MD5 hash of size, date, title and classification. If
 |---|---|---|---|
 | Auto-tagging | Supabase `pg_cron` (`auto-classify-sources`) | every 15 min | tags new/changed sources |
 | Monthly intelligence note | Claude scheduled task | 1st of the month | Claude writes the note with the skill, saves to Insights |
-| Monthly backup | Windows Task Scheduler (`setup_monthly_backup.bat`) | daily check, once a month | exports all tables to `backups/` |
-| Keep-alive | GitHub Actions `keepalive.yml` + the daily backup check | every 3 days | stops the free Supabase project from pausing |
+| Daily sync + monthly backup | Windows Task Scheduler task "Research Library daily sync" (`setup_schedule.bat` → `daily_job.py`) | every day 11:00; if the PC was off, as soon as it is back on | pushes new/changed/deleted sources online, keeps Supabase awake, and once a month exports all tables to `backups/` |
+| Keep-alive | GitHub Actions `keepalive.yml` (+ the daily sync) | every 3 days | stops the free Supabase project from pausing, even when the PC is off for weeks |
 
 ## 7. Folder map
 
@@ -168,12 +168,14 @@ research-library/                 (GitHub repository)
 │   ├── migrations/001_schema.sql tables, access rules, search functions, file bucket
 │   ├── migrations/002_monthly_schedule.sql  server-only secrets, optional monthly API job
 │   ├── migrations/003_aspects_regions_year.sql  taxonomy + auto-classifier
+│   ├── migrations/004_tagging_improvements.sql  cleaner tile descriptions, years from file names
 │   └── functions/analyst/index.ts  optional web analyst (Claude API)
 ├── online_sync/                  copied into the library folder on the PC
 │   ├── push_to_supabase.py       PC -> online sync (two passes)
 │   ├── sb_client.py              tiny Supabase client with retries
 │   ├── monthly_backup.py         online -> PC backup
-│   ├── run_push.bat / setup_monthly_backup.bat   double-click launchers
+│   ├── daily_job.py              daily scheduled run: push, then backup check
+│   ├── run_push.bat / setup_schedule.bat   double-click launchers (manual push / register the daily task)
 │   └── .env.example              template for the secret key (real .env never leaves the PC)
 ├── docs/                         this documentation
 └── .github/workflows/keepalive.yml

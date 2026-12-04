@@ -2,7 +2,7 @@
 
 ## Add new sources
 1. Add them as usual: in the local library app ("Add sources") or by dropping files into `documents/`.
-2. Double-click `online_sync\run_push.bat`. It rescans, sends the text first (searchable within minutes), then the original files.
+2. Nothing else: the daily task ("Research Library daily sync", 11:00, or as soon as the PC is back on) sends them online. Want it online right now? Double-click `online_sync\run_push.bat`. It rescans, sends the text first (searchable within minutes), then the original files.
 3. Within 15 minutes the new sources are tagged automatically (aspects, regions, year) and show the green **new** badge for 30 days.
 
 Useful options (run from a terminal in `online_sync`): `python push_to_supabase.py --dry-run` (show what would change), `--text-only` (files later), `--no-ocr` (faster rescan).
@@ -15,7 +15,8 @@ In Claude, ask a question about the library, for example *"From the research lib
 
 ## Monthly
 - **1st of the month:** the Claude scheduled task writes the *Monthly library intelligence note* (sources added in the last month, connections, watch list) and saves it to Insights.
-- **Backup:** once a month the PC saves `backups\library-backup-YYYY-MM-DD.zip` (all online tables as JSON) and the monthly notes as Markdown in `backups\insight_reports\`. The last 12 backups are kept. Log: `online_sync\backup_log.txt`.
+- **Backup:** once a month the PC saves `backups\library-backup-YYYY-MM-DD.zip` (all online tables as JSON) and the monthly notes as Markdown in `backups\insight_reports\`. The last 12 backups are kept. Done by the daily task (11:00); logs: `online_sync\daily_log.txt` and `online_sync\backup_log.txt`.
+- **If the PC was off:** the daily task runs as soon as the PC is back on and catches up on everything. While the PC is off, the website, search, tagging and the Claude monthly note all keep working; only new sources wait.
 
 ## Change the tags (aspects / regions)
 Supabase dashboard → Table Editor → `taxonomy`: edit keywords, labels or colours. Then SQL Editor: `select public.auto_classify_all();`. To fix one source by hand:

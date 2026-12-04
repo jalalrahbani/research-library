@@ -5,7 +5,7 @@ Saves backups/library-backup-YYYY-MM-DD.zip with every table of the online datab
 AI intelligence note as a readable Markdown file in backups/insight_reports/.
 Original files are not copied: they already live in the documents folder.
 
-Scheduled by setup_monthly_backup.bat to check once a day; it only runs once per month.
+Run every day at 11:00 by daily_job.py (setup_schedule.bat); it only backs up once per month.
 Run by hand with --force to make a backup now. Keeps the last 12 backups.
 """
 import argparse
