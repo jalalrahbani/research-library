@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Research Library</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">RL</span>
+      <div>
+        <div class="brand-title">Research Library</div>
+        <div class="brand-sub" id="stats">Reports, studies and sources</div>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs" hidden>
+      <button data-tab="search" class="active">Search</button>
+      <button data-tab="browse">Browse</button>
+      <button data-tab="analyst">AI Analyst</button>
+      <button data-tab="insights">Insights</button>
+      <button data-tab="admin" id="adminTab" hidden>Admin</button>
+    </nav>
+    <div class="user" id="user"></div>
+  </header>
+
+  <main id="app">
+    <!-- login -->
+    <section id="view-login" class="view centered" hidden>
+      <div class="card login">
+        <h1>Sign in</h1>
+        <p class="muted">Access is limited to approved e-mail addresses. We'll e-mail you a one-time sign-in link.</p>
+        <form id="loginForm">
+          <input type="email" id="loginEmail" placeholder="you@company.com" required autocomplete="email">
+          <button class="primary" type="submit">Send sign-in link</button>
+        </form>
+        <p id="loginMsg" class="msg"></p>
+      </div>
+    </section>
+
+    <section id="view-denied" class="view centered" hidden>
+      <div class="card login">
+        <h1>No access yet</h1>
+        <p class="muted">You're signed in as <b id="deniedEmail"></b>, but this e-mail isn't on the library's access list. Ask the library administrator to add you.</p>
+        <button id="deniedSignOut">Sign out</button>
+      </div>
+    </section>
+
+    <!-- search -->
+    <section id="view-search" class="view" hidden>
+      <form class="searchbar" id="searchForm">
+        <input id="q" type="search" placeholder="Search every page of every source, e.g. hotel pipeline Abidjan" autocomplete="off">
+        <select id="qmode" title="Match">
+          <option value="and">All words</option>
+          <option value="or">Any word</option>
+        </select>
+        <button class="primary" type="submit">Search</button>
+      </form>
+      <div class="filters" id="searchFilters"></div>
+      <div id="searchInfo" class="muted small"></div>
+      <div id="searchResults" class="results"></div>
+    </section>
+
+    <!-- browse -->
+    <section id="view-browse" class="view" hidden>
+      <div class="filters" id="browseFilters">
+        <input id="browseText" type="search" placeholder="Filter by title, author, tag…">
+      </div>
+      <div class="muted small" id="browseInfo"></div>
+      <div class="tablewrap">
+        <table class="grid" id="browseTable">
+          <thead><tr>
+            <th data-sort="title">Title</th><th data-sort="doc_type">Type</th>
+            <th data-sort="subject">Subject</th><th data-sort="source_kind">Source</th>
+            <th data-sort="pages" class="num">Pages</th><th data-sort="modified">Date</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- analyst -->
+    <section id="view-analyst" class="view" hidden>
+      <div class="analyst-grid">
+        <div class="card">
+          <h2>Ask the analyst</h2>
+          <div class="seg" id="kindSeg">
+            <button data-kind="ask" class="active">Answer a question</button>
+            <button data-kind="insights">Business insights</button>
+            <button data-kind="connections">Connections</button>
+            <button data-kind="timeline">Investment timeline</button>
+          </div>
+          <p class="muted small" id="kindHelp"></p>
+          <textarea id="question" rows="5" placeholder=""></textarea>
+          <div class="filters" id="analystFilters"></div>
+          <div class="row">
+            <label class="small"><input type="checkbox" id="deep"> Deep analysis (more sources, stronger model, slower)</label>
+            <button class="primary" id="runAnalyst">Run analysis</button>
+          </div>
+          <p class="muted small">Answers are grounded in the library only and cite their sources [S1], [S2]… Projections are labelled as hypotheses. Every run is saved under Insights.</p>
+        </div>
+        <div id="analystOut"></div>
+      </div>
+    </section>
+
+    <!-- insights -->
+    <section id="view-insights" class="view" hidden>
+      <div class="filters">
+        <select id="insightKind">
+          <option value="">All analyses</option>
+          <option value="monthly">Monthly notes</option>
+          <option value="insights">Business insights</option>
+          <option value="connections">Connections</option>
+          <option value="timeline">Investment timelines</option>
+          <option value="ask">Questions</option>
+        </select>
+      </div>
+      <div class="split">
+        <div id="insightList" class="list"></div>
+        <div id="insightView"></div>
+      </div>
+    </section>
+
+    <!-- admin -->
+    <section id="view-admin" class="view" hidden>
+      <div class="admin-grid">
+        <div class="card">
+          <h2>Access list</h2>
+          <form id="addUser" class="row">
+            <input type="email" id="newEmail" placeholder="colleague@company.com" required>
+            <select id="newRole"><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
+            <button class="primary" type="submit">Add</button>
+          </form>
+          <p class="muted small">Added people sign in with their e-mail. Viewers can search, read and use the analyst. Admins can also manage this list.</p>
+          <table class="grid compact" id="userTable"><tbody></tbody></table>
+        </div>
+        <div class="card">
+          <h2>Organisation context for the AI</h2>
+          <p class="muted small">Claude reads this before every analysis to judge fit and relevance (business lines, geographies, investment criteria). It is stored privately in the database, not in the public code.</p>
+          <textarea id="orgContext" rows="10"></textarea>
+          <div class="row"><span class="msg" id="ctxMsg"></span><button id="saveCtx" class="primary">Save</button></div>
+        </div>
+        <div class="card">
+          <h2>Monthly intelligence note</h2>
+          <p class="muted small">Runs automatically on the 1st of each month. You can also run it now; it covers sources added in the last 30 days.</p>
+          <div class="row"><span class="msg" id="monthlyMsg"></span><button id="runMonthly">Run now</button></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- document drawer -->
+  <aside id="drawer" class="drawer" hidden>
+    <div class="drawer-head">
+      <div>
+        <div class="eyebrow" id="dType"></div>
+        <h2 id="dTitle"></h2>
+      </div>
+      <button class="icon" id="dClose" title="Close">✕</button>
+    </div>
+    <div class="drawer-actions" id="dActions"></div>
+    <dl class="meta" id="dMeta"></dl>
+    <div id="dText" class="doctext"></div>
+  </aside>
+  <div id="scrim" class="scrim" hidden></div>
+
+  <script src="assets/config.js"></script>
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>

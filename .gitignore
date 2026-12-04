@@ -1,0 +1,9 @@
+.env
+*.env
+online_sync/.env
+online_sync/backup_log.txt
+__pycache__/
+backups/
+data/
+documents/
+*.db

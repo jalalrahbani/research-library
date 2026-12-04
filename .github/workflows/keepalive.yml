@@ -1,0 +1,17 @@
+# Supabase pauses free projects after ~7 days without activity. A light request every 3 days keeps it awake.
+# Uses only the public address and publishable key (the same ones the website uses).
+name: Keep database awake
+on:
+  schedule:
+    - cron: "41 6 */3 * *"
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          curl -s -o /dev/null -w "HTTP %{http_code}\n" --max-time 30 \
+            "https://elcejxlryrzdpsmitcle.supabase.co/rest/v1/docs?select=id&limit=1" \
+            -H "apikey: sb_publishable_6Mnkpp1pyJj77FR30PmbKg_RLytb2k-"
