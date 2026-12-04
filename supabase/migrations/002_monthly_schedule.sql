@@ -3,7 +3,10 @@ create table if not exists public.app_secrets (key text primary key, value text 
 alter table public.app_secrets enable row level security;
 -- insert into public.app_secrets values ('cron_secret', '<random string>');   -- done once, never committed
 
--- Monthly AI intelligence note: pg_cron calls the analyst function on the 1st of each month.
+-- OPTIONAL monthly AI note through the paid API: pg_cron would call the analyst function on the 1st.
+-- Currently UNSCHEDULED (no API key): the monthly note is written by a Claude scheduled task with the
+-- research-library-analyst skill instead. To switch it on later: set ANTHROPIC_API_KEY, then run the
+-- cron.schedule line below.
 create extension if not exists pg_cron;
 create extension if not exists pg_net with schema extensions;
 
@@ -24,4 +27,4 @@ begin
 end $$;
 revoke execute on function public.run_monthly_note() from public, anon, authenticated;
 
-select cron.schedule('monthly-intelligence-note', '17 4 1 * *', 'select public.run_monthly_note()');
+-- select cron.schedule('monthly-intelligence-note', '17 4 1 * *', 'select public.run_monthly_note()');

@@ -1,14 +1,70 @@
+/* =====================================================================================
+ * Research Library: website behaviour (assets/app.js)
+ *
+ * READ ME FIRST
+ * This is a "single-page app": one HTML page (index.html) whose screens are shown and hidden
+ * by this script. There is no server code of our own: the browser talks directly to Supabase,
+ * which is both the database (Postgres) and the sign-in service (Auth) and the file store.
+ * Security does NOT depend on this file: Supabase's Row Level Security (RLS) rules only return
+ * data to signed-in e-mails that are on the access list. This file can be read by anyone.
+ *
+ * HOW THE FILE IS ORGANISED (search for the "====" banners)
+ *   1. Setup ............ libraries, Supabase client, small helpers, app state
+ *   2. Sign-in .......... e-mail link login, access check, routing between screens
+ *   3. Data loading ..... sources (docs) + taxonomy (aspect/region colours) from the database
+ *   4. Filtering ........ the one pipeline every view uses: chips + custom rules + text search
+ *   5. Library view ..... tiles grouped by aspect/region/type, and the timeline
+ *   6. Custom filter .... the rule builder and saved presets
+ *   7. Table view ....... sortable table
+ *   8. Document drawer .. details, extracted text, open/download the original file
+ *   9. AI analyst ....... calls the "analyst" Edge Function (needs the paid API key)
+ *  10. Insights ......... archive of saved analyses
+ *  11. Admin ............ access list, AI organisation context, monthly note
+ *
+ * KEY IDEAS
+ *   - `state.docs` holds every source (one row of the `docs` table each), loaded once after sign-in.
+ *     Filtering, grouping and sorting happen here in the browser: instant, no extra queries.
+ *   - Text search is the exception: it asks Postgres (`search_chunks`) which passages match,
+ *     then the Library keeps only the sources that have matches and shows the best snippet.
+ * ===================================================================================== */
+
+// ===================================================================================== 1. Setup
+// Libraries are loaded from a CDN (no build step needed): Supabase client, Markdown renderer
+// and DOMPurify (cleans HTML so analysis text can never inject scripts into the page).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import { marked } from "https://cdn.jsdelivr.net/npm/marked@15/+esm";
 import DOMPurify from "https://cdn.jsdelivr.net/npm/dompurify@3/+esm";
 
-const CFG = window.LIBRARY_CONFIG;
+const CFG = window.LIBRARY_CONFIG;                         // from assets/config.js
 const sb = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+
+/** Shortcuts: $ = first matching element, $$ = all matching elements (as an array). */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+/** Escape text before putting it inside HTML (prevents broken layout and script injection). */
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** localStorage can be unavailable (private browsing): never let that break the page. */
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } },
+};
 
-const state = { user: null, isAdmin: false, docs: [], byId: new Map(), sort: { key: "title", dir: 1 }, kind: "ask", lastReport: null };
+/** Everything the page knows at a given moment. */
+const state = {
+  user: null, isAdmin: false,
+  docs: [], byId: new Map(),               // all sources, and a lookup by id
+  taxonomy: { aspect: [], region: [] },    // labels + colours, from the `taxonomy` table
+  filters: {
+    aspects: new Set(), regions: new Set(),          // chip selections
+    custom: { match: "all", rules: [] },             // custom filter rules
+    text: null,                                      // { q, hits: Map(doc_id -> {rank, snippet, chunk}) }
+  },
+  view: store.get("rl.view", "tiles"),     // "tiles" | "timeline" (remembered per browser)
+  groupBy: store.get("rl.groupBy", "aspects"),
+  sortBy: store.get("rl.sortBy", "year_desc"),
+  tableSort: { key: "title", dir: 1 },
+  kind: "ask", focusDoc: null,
+};
 
 const KIND_HELP = {
   ask: ["Ask any question; the answer cites the library.", "e.g. What occupancy and ADR (Average Daily Rate) do the sources report for Abidjan hotels?"],
@@ -18,17 +74,34 @@ const KIND_HELP = {
 };
 const KIND_LABEL = { ask: "Question", insights: "Business insights", connections: "Connections", timeline: "Investment timeline", monthly: "Monthly note" };
 
-// ---------------------------------------------------------------- auth flow
+/** Short badge shown on each tile for the file format. */
+function formatBadge(d) {
+  const k = (d.source_kind || "").toLowerCase();
+  if (k.includes("linkedin")) return "LinkedIn";
+  if (k.includes("web")) return "Web";
+  if (k.includes("note")) return "Note";
+  const ext = (d.ext || "").replace(".", "").toUpperCase();
+  return { MSG: "E-mail", JPG: "Image", JPEG: "Image", PNG: "Image", JFIF: "Image", LINK: "Link" }[ext] || ext || "File";
+}
+/** Colour of an aspect/region label (falls back to grey for unknown labels). */
+const colorOf = (kind, label) => state.taxonomy[kind].find((t) => t.label === label)?.color || "#7b736e";
+
+// ===================================================================================== 2. Sign-in
+/** Start: check the configuration, then react to the sign-in state (also after clicking the e-mail link). */
 async function boot() {
   if (CFG.SUPABASE_URL.startsWith("__")) {
     document.body.innerHTML = "<p style='padding:40px'>Site not configured yet: fill in assets/config.js.</p>";
     return;
   }
-  sb.auth.onAuthStateChange((_e, session) => { if ((session?.user?.id ?? null) !== (state.user?.id ?? null)) route(session); });
+  // Fires on sign-in / sign-out (and once the e-mail link has been processed).
+  sb.auth.onAuthStateChange((_e, session) => {
+    if ((session?.user?.id ?? null) !== (state.user?.id ?? null)) route(session);
+  });
   const { data } = await sb.auth.getSession();
   route(data.session);
 }
 
+/** Decide which screen to show: login, "no access", or the app. */
 async function route(session) {
   state.user = session?.user ?? null;
   $$(".view").forEach((v) => (v.hidden = true));
@@ -37,14 +110,15 @@ async function route(session) {
 
   $("#user").innerHTML = `<span>${esc(state.user.email)}</span><button id="signOut">Sign out</button>`;
   $("#signOut").onclick = () => sb.auth.signOut();
+  // is_member() / is_admin() are database functions that check the access list.
   const { data: member } = await sb.rpc("is_member");
   if (!member) { $("#deniedEmail").textContent = state.user.email; $("#view-denied").hidden = false; return; }
   const { data: isAdmin } = await sb.rpc("is_admin");
   state.isAdmin = !!isAdmin;
   $("#adminTab").hidden = !state.isAdmin;
   $("#tabs").hidden = false;
-  await loadDocs();
-  showTab(location.hash.replace("#", "") || "search");
+  await loadData();
+  showTab(location.hash.replace("#", "") || "library");
 }
 
 $("#loginForm").onsubmit = async (e) => {
@@ -52,31 +126,35 @@ $("#loginForm").onsubmit = async (e) => {
   const email = $("#loginEmail").value.trim().toLowerCase();
   const msg = $("#loginMsg");
   msg.className = "msg"; msg.textContent = "Sending…";
+  // Supabase e-mails a one-time link that brings the user back to this page, signed in.
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
   if (error) { msg.className = "msg err"; msg.textContent = error.message; }
   else { msg.className = "msg ok"; msg.textContent = "Check your inbox and click the sign-in link (it can take a minute)."; }
 };
 $("#deniedSignOut").onclick = () => sb.auth.signOut();
 
-// ---------------------------------------------------------------- tabs
+/** Switch between tabs; the tab name is kept in the address (#library, #insights...). */
 $$("#tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 function showTab(tab) {
-  if (tab === "admin" && !state.isAdmin) tab = "search";
-  if (!$(`#view-${tab}`)) tab = "search";
+  if (tab === "search") tab = "library";                    // old links
+  if (tab === "admin" && !state.isAdmin) tab = "library";
+  if (!$(`#view-${tab}`)) tab = "library";
   $$(".view").forEach((v) => (v.hidden = v.id !== `view-${tab}`));
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   history.replaceState(null, "", `#${tab}`);
-  if (tab === "browse") renderBrowse();
+  if (tab === "library") renderLibrary();
+  if (tab === "browse") renderTable();
   if (tab === "insights") loadInsights();
   if (tab === "admin") loadAdmin();
-  if (tab === "search") $("#q").focus();
 }
 
-// ---------------------------------------------------------------- documents
-async function loadDocs() {
-  const cols = "id,title,doc_type,subject,subjects,source_kind,ext,pages,modified,published,url,author,folder,rel_path,storage_path,first_seen_at,status,tags,notes,size";
+// ===================================================================================== 3. Data loading
+/** Load every source (no passage text: that stays in the database until needed) + the taxonomy. */
+async function loadData() {
+  const cols = "id,title,doc_type,subject,subjects,source_kind,ext,pages,modified,published,url,author,folder," +
+               "rel_path,storage_path,first_seen_at,status,tags,notes,size,aspects,regions,year,tagline";
   let all = [], from = 0;
-  for (;;) {
+  for (;;) {                                         // the API returns at most 1,000 rows per request
     const { data, error } = await sb.from("docs").select(cols).order("title").range(from, from + 999);
     if (error) { alert(error.message); break; }
     all = all.concat(data);
@@ -85,99 +163,406 @@ async function loadDocs() {
   }
   state.docs = all;
   state.byId = new Map(all.map((d) => [d.id, d]));
+
+  const { data: tax } = await sb.from("taxonomy").select("kind,label,color,sort").order("sort");
+  state.taxonomy = { aspect: (tax || []).filter((t) => t.kind === "aspect"), region: (tax || []).filter((t) => t.kind === "region") };
+
   const { data: s } = await sb.from("app_settings").select("value").eq("key", "last_sync").maybeSingle();
-  $("#stats").textContent = `${all.length} sources${s?.value ? " · synced " + s.value : ""}`;
-  buildFilters();
+  const files = all.filter((d) => d.storage_path).length;
+  $("#stats").textContent = `${all.length} sources · ${files} originals online${s?.value ? " · synced " + s.value : ""}`;
+
+  restoreLibraryControls();
+  buildAnalystFilters();
 }
 
-function facet(key) {
-  const counts = {};
-  state.docs.forEach((d) => { const v = d[key] || "—"; counts[v] = (counts[v] || 0) + 1; });
-  return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
+// ===================================================================================== 4. Filtering
+/*
+ * One pipeline for every view. A source is shown when it passes ALL of:
+ *   - aspect chips:  has ANY of the selected aspects (no selection = no restriction)
+ *   - region chips:  has ANY of the selected regions
+ *   - custom filter: matches all (or any) of the custom rules
+ *   - text search:   has at least one passage matching the search box (if a search is active)
+ * `except` lets the chip counters ignore their own group (classic "faceted search" counts).
+ */
+function passes(d, except = null) {
+  const f = state.filters;
+  if (except !== "aspects" && f.aspects.size && !(d.aspects || []).some((a) => f.aspects.has(a))) return false;
+  if (except !== "regions" && f.regions.size && !(d.regions || []).some((r) => f.regions.has(r))) return false;
+  if (f.custom.rules.length && !customMatch(d)) return false;
+  if (f.text && !f.text.hits.has(d.id)) return false;
+  return true;
 }
-function selectHtml(id, label, key) {
-  return `<select id="${id}" data-key="${key}"><option value="">${label}: all</option>` +
-    facet(key).map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join("") + "</select>";
-}
-function buildFilters() {
-  $("#searchFilters").innerHTML = selectHtml("sfType", "Type", "doc_type") + selectHtml("sfSubject", "Subject", "subject") + selectHtml("sfSource", "Source", "source_kind");
-  $("#analystFilters").innerHTML = selectHtml("afType", "Type", "doc_type") + selectHtml("afSubject", "Subject", "subject");
-  const keep = $("#browseText");
-  $("#browseFilters").innerHTML = "";
-  $("#browseFilters").append(keep);
-  $("#browseFilters").insertAdjacentHTML("beforeend", selectHtml("bfType", "Type", "doc_type") + selectHtml("bfSubject", "Subject", "subject") + selectHtml("bfSource", "Source", "source_kind"));
-  $$("#browseFilters select").forEach((s) => (s.onchange = renderBrowse));
-  keep.oninput = renderBrowse;
-  $$("#searchFilters select").forEach((s) => (s.onchange = () => $("#q").value && runSearch()));
-}
-const val = (id) => $(id)?.value || null;
-const arr = (v) => (v ? [v] : null);
+const visibleDocs = () => state.docs.filter((d) => passes(d));
 
-// ---------------------------------------------------------------- search
-$("#searchForm").onsubmit = (e) => { e.preventDefault(); runSearch(); };
-async function runSearch() {
+/** Sort a list of sources according to the "Sort" menu (text search: by relevance first). */
+function sortDocs(list) {
+  const by = state.sortBy;
+  const yr = (d) => d.year ?? -1;
+  const cmp = {
+    year_desc: (a, b) => yr(b) - yr(a) || a.title.localeCompare(b.title),
+    year_asc: (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || a.title.localeCompare(b.title),
+    title: (a, b) => (a.title || "").localeCompare(b.title || ""),
+    pages: (a, b) => (b.pages || 0) - (a.pages || 0),
+    added: (a, b) => String(b.first_seen_at).localeCompare(String(a.first_seen_at)),
+  }[by];
+  const hits = state.filters.text?.hits;
+  return [...list].sort((a, b) => (hits ? hits.get(b.id).rank - hits.get(a.id).rank : 0) || cmp(a, b));
+}
+
+/** Text search: ask Postgres which passages match, keep the best one per source. */
+$("#searchForm").onsubmit = async (e) => {
+  e.preventDefault();
   const q = $("#q").value.trim();
-  if (!q) return;
-  $("#searchInfo").textContent = "Searching…";
-  const { data, error } = await sb.rpc("search_chunks", {
-    q, mode: $("#qmode").value, max_results: 120, per_doc: 3,
-    f_doc_type: arr(val("#sfType")), f_subject: arr(val("#sfSubject")), f_source_kind: arr(val("#sfSource")),
-  });
-  if (error) { $("#searchInfo").textContent = error.message; return; }
-  const docs = new Set(data.map((r) => r.doc_id));
-  $("#searchInfo").textContent = `${data.length} passages in ${docs.size} sources` + (data.length === 0 && $("#qmode").value === "and" ? " (try “Any word”)" : "");
-  $("#searchResults").innerHTML = data.map((r) => `
-    <div class="hit" data-doc="${r.doc_id}" data-chunk="${r.chunk_id}">
-      <div class="hit-title">${esc(r.title)}</div>
-      <div class="hit-meta"><span class="pill">${esc(r.doc_type)}</span><span class="pill">${esc(r.subject)}</span>${r.page ? `page ${r.page}` : ""}</div>
-      <div class="hit-snip">${highlight(r.snippet)}</div>
-    </div>`).join("") || `<div class="empty">No matching passages.</div>`;
-  $$("#searchResults .hit").forEach((h) => (h.onclick = () => openDoc(+h.dataset.doc, +h.dataset.chunk)));
+  if (!q) { state.filters.text = null; renderLibrary(); return; }
+  $("#libInfo").textContent = "Searching…";
+  const { data, error } = await sb.rpc("search_chunks", { q, mode: $("#qmode").value, max_results: 200, per_doc: 3 });
+  if (error) { $("#libInfo").textContent = error.message; return; }
+  const hits = new Map();
+  for (const r of data) {                 // results come best-first; the first row per source wins
+    const h = hits.get(r.doc_id);
+    if (h) h.count++; else hits.set(r.doc_id, { rank: r.rank, snippet: r.snippet, chunk: r.chunk_id, page: r.page, count: 1 });
+  }
+  state.filters.text = { q, hits };
+  renderLibrary();
+};
+$("#q").addEventListener("search", () => { if (!$("#q").value) { state.filters.text = null; renderLibrary(); } });
+
+// ===================================================================================== 5. Library view
+/** Put the view/group/sort menus back to what this browser used last time, and wire them. */
+function restoreLibraryControls() {
+  $("#groupBy").value = state.groupBy;
+  $("#sortBy").value = state.sortBy;
+  $$("#viewSeg button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
+  $("#groupBy").onchange = () => { state.groupBy = $("#groupBy").value; store.set("rl.groupBy", state.groupBy); renderLibrary(); };
+  $("#sortBy").onchange = () => { state.sortBy = $("#sortBy").value; store.set("rl.sortBy", state.sortBy); renderLibrary(); };
+  $$("#viewSeg button").forEach((b) => (b.onclick = () => {
+    state.view = b.dataset.view; store.set("rl.view", state.view);
+    $$("#viewSeg button").forEach((x) => x.classList.toggle("active", x === b));
+    renderLibrary();
+  }));
+  $("#clearAll").onclick = () => {
+    state.filters.aspects.clear(); state.filters.regions.clear();
+    state.filters.custom.rules = []; state.filters.text = null; $("#q").value = "";
+    renderRules(); renderLibrary();
+  };
+}
+
+/** Redraw chips (with live counts), then the tiles or the timeline. */
+function renderLibrary() {
+  renderChips("aspect", "aspects", "#aspectChips");
+  renderChips("region", "regions", "#regionChips");
+  const list = sortDocs(visibleDocs());
+  const n = state.filters.custom.rules.length;
+  $("#customBadge").hidden = !n; $("#customBadge").textContent = n;
+  $("#libInfo").textContent = `${list.length} of ${state.docs.length} sources` +
+    (state.filters.text ? ` matching “${state.filters.text.q}”` : "");
+  $("#libraryOut").innerHTML = !list.length
+    ? `<div class="empty">No source matches these filters.${state.filters.text && $("#qmode").value === "and" ? " Try “Any word”." : ""}</div>`
+    : state.view === "timeline" ? timelineHtml(list) : tilesHtml(list);
+  $$("#libraryOut [data-doc]").forEach((el) => (el.onclick = () => openDoc(+el.dataset.doc, +el.dataset.chunk || null)));
+  $$("#libraryOut [data-year-jump]").forEach((el) => (el.onclick = () =>
+    $(`#yr-${el.dataset.yearJump}`)?.scrollIntoView({ behavior: "smooth", block: "start" })));
+}
+
+/** Clickable chips. Counts show how many sources each chip would add given the other filters. */
+function renderChips(kind, field, target) {
+  const sel = state.filters[field];
+  const pool = state.docs.filter((d) => passes(d, field));
+  const count = (label) => pool.filter((d) => (d[field] || []).includes(label)).length;
+  const untagged = pool.filter((d) => !(d[field] || []).length).length;
+  $(target).innerHTML = state.taxonomy[kind].map((t) => {
+    const c = count(t.label);
+    return `<button class="chip${sel.has(t.label) ? " on" : ""}${c ? "" : " zero"}" data-label="${esc(t.label)}" style="--c:${t.color}">
+      <span class="dot"></span>${esc(t.label)}<span class="n">${c}</span></button>`;
+  }).join("") + (untagged ? `<span class="muted small untagged">${untagged} not tagged yet</span>` : "");
+  $$(`${target} .chip`).forEach((b) => (b.onclick = () => {
+    const l = b.dataset.label;
+    sel.has(l) ? sel.delete(l) : sel.add(l);
+    renderLibrary();
+  }));
+}
+
+/** One tile ("marketplace card") for a source. */
+function tileHtml(d) {
+  const hit = state.filters.text?.hits.get(d.id);
+  const main = (d.aspects || [])[0];
+  const isNew = new Date(d.first_seen_at) > Date.now() - 30 * 864e5;
+  const body = hit
+    ? `<div class="tile-snip">${highlight(hit.snippet)}</div><div class="muted small">${hit.count} matching passage${hit.count > 1 ? "s" : ""}${hit.page ? ` · p. ${hit.page}` : ""}</div>`
+    : `<div class="tile-desc">${esc(d.tagline || d.subject || "")}</div>`;
+  return `<article class="tile" data-doc="${d.id}" data-chunk="${hit?.chunk ?? ""}" style="--c:${main ? colorOf("aspect", main) : "#b9b0aa"}">
+    <div class="tile-top"><span class="fmt">${esc(formatBadge(d))}</span>
+      <span class="yr">${d.year ?? "n.d."}</span>${isNew ? '<span class="pill new">new</span>' : ""}${d.storage_path ? "" : '<span class="pill" title="Original file not uploaded yet">text only</span>'}</div>
+    <h4 class="tile-title">${esc(d.title)}</h4>
+    ${body}
+    <div class="tile-tags">${(d.aspects || []).map((a) => `<span class="tag" style="--c:${colorOf("aspect", a)}">${esc(a)}</span>`).join("")}
+      ${(d.regions || []).map((r) => `<span class="tag region">${esc(r)}</span>`).join("")}</div>
+    <div class="tile-foot">${esc(d.doc_type || "")}${d.pages ? ` · ${d.pages} p.` : ""}</div>
+  </article>`;
+}
+
+/** Tiles, grouped by the "Group by" menu. A source with 2 aspects appears in both aspect groups. */
+function tilesHtml(list) {
+  const g = state.groupBy;
+  if (g === "none") return `<div class="tiles">${list.map(tileHtml).join("")}</div>`;
+  const groups = new Map();
+  const order = g === "aspects" ? state.taxonomy.aspect.map((t) => t.label)
+              : g === "regions" ? state.taxonomy.region.map((t) => t.label) : [];
+  order.forEach((l) => groups.set(l, []));
+  for (const d of list) {
+    let keys = Array.isArray(d[g]) ? d[g] : [d[g]];
+    // when chips are selected, group only under the selected labels (keeps groups relevant)
+    const sel = g === "aspects" ? state.filters.aspects : g === "regions" ? state.filters.regions : null;
+    if (sel?.size) keys = keys.filter((k) => sel.has(k));
+    if (!keys.length || !keys[0]) keys = ["Not tagged yet"];
+    keys.forEach((k) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(d); });
+  }
+  return [...groups].filter(([, ds]) => ds.length).map(([label, ds]) => `
+    <section class="group">
+      <h3 class="group-title"><span class="dot" style="--c:${colorOf(g === "regions" ? "region" : "aspect", label)}"></span>${esc(label)} <span class="muted">${ds.length}</span></h3>
+      <div class="tiles">${ds.map(tileHtml).join("")}</div>
+    </section>`).join("");
+}
+
+/** Timeline: a bar per year (click to jump), then the sources in chronological order. */
+function timelineHtml(list) {
+  const asc = state.sortBy === "year_asc";
+  const byYear = new Map();
+  for (const d of list) { const y = d.year ?? "Undated"; if (!byYear.has(y)) byYear.set(y, []); byYear.get(y).push(d); }
+  const years = [...byYear.keys()].sort((a, b) => a === "Undated" ? 1 : b === "Undated" ? -1 : asc ? a - b : b - a);
+  const max = Math.max(...[...byYear.values()].map((v) => v.length));
+  const bars = [...years].filter((y) => y !== "Undated").sort((a, b) => a - b).map((y) => `
+    <button class="bar" data-year-jump="${y}" title="${byYear.get(y).length} sources">
+      <span style="height:${Math.max(8, (byYear.get(y).length / max) * 64)}px"></span><em>${y}</em></button>`).join("");
+  return `<div class="histogram">${bars}</div>
+    <div class="timeline">${years.map((y) => `
+      <section class="tl-year" id="yr-${y}">
+        <div class="tl-marker"><span>${y}</span><em>${byYear.get(y).length}</em></div>
+        <div class="tl-items">${byYear.get(y).map((d) => `
+          <div class="tl-item" data-doc="${d.id}" data-chunk="${state.filters.text?.hits.get(d.id)?.chunk ?? ""}">
+            <span class="tl-dot" style="--c:${colorOf("aspect", (d.aspects || [])[0])}"></span>
+            <div><div class="tl-title">${esc(d.title)}</div>
+              <div class="muted small">${esc(formatBadge(d))} · ${esc(d.doc_type || "")}${(d.regions || []).length ? " · " + esc(d.regions.join(", ")) : ""}</div>
+              <div class="tile-tags">${(d.aspects || []).map((a) => `<span class="tag" style="--c:${colorOf("aspect", a)}">${esc(a)}</span>`).join("")}</div>
+            </div></div>`).join("")}</div>
+      </section>`).join("")}</div>`;
 }
 const highlight = (s) => esc(s).replace(/\[\[/g, "<mark>").replace(/\]\]/g, "</mark>");
 
-// ---------------------------------------------------------------- browse
+// ===================================================================================== 6. Custom filter
+/*
+ * A rule = { field, op, value }. FIELDS describes every filterable field: its type decides which
+ * operators and which input appear. To add a field, add one line here: nothing else to change.
+ */
+const FIELDS = {
+  title:       { label: "Title",            type: "text" },
+  aspects:     { label: "Aspect",           type: "list",   options: () => state.taxonomy.aspect.map((t) => t.label) },
+  regions:     { label: "Region",           type: "list",   options: () => state.taxonomy.region.map((t) => t.label) },
+  doc_type:    { label: "Document type",    type: "enum",   options: () => distinct("doc_type") },
+  subject:     { label: "Subject",          type: "enum",   options: () => distinct("subject") },
+  source_kind: { label: "Source kind",      type: "enum",   options: () => distinct("source_kind") },
+  ext:         { label: "File format",      type: "enum",   options: () => distinct("ext") },
+  year:        { label: "Year",             type: "number" },
+  pages:       { label: "Pages",            type: "number" },
+  first_seen_at: { label: "Added to library", type: "date" },
+  author:      { label: "Author / publisher", type: "text" },
+  tags:        { label: "Tags & notes",     type: "text", get: (d) => `${d.tags || ""} ${d.notes || ""}` },
+  storage_path:{ label: "Original file",    type: "bool", get: (d) => !!d.storage_path, yes: "online", no: "not uploaded yet" },
+};
+const OPS = {
+  text:   [["contains", "contains"], ["not_contains", "does not contain"], ["is", "is exactly"], ["empty", "is empty"]],
+  list:   [["any", "includes any of"], ["all", "includes all of"], ["none", "includes none of"], ["empty", "is not tagged"]],
+  enum:   [["in", "is any of"], ["not_in", "is none of"]],
+  number: [["gte", "is at least"], ["lte", "is at most"], ["eq", "equals"], ["between", "is between"], ["empty", "is unknown"]],
+  date:   [["last_days", "in the last … days"], ["after", "is after"], ["before", "is before"]],
+  bool:   [["yes", "is"], ["no", "is not"]],
+};
+const distinct = (k) => [...new Set(state.docs.map((d) => d[k]).filter(Boolean))].sort();
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/** Does one source pass one rule? */
+function ruleMatch(d, r) {
+  const f = FIELDS[r.field]; if (!f) return true;
+  const v = f.get ? f.get(d) : d[r.field];
+  const val = r.value;
+  switch (f.type) {
+    case "text":
+      if (r.op === "empty") return !String(v ?? "").trim();
+      if (!String(val ?? "").trim()) return true;               // rule not filled in yet: ignore
+      return r.op === "contains" ? norm(v).includes(norm(val)) : r.op === "not_contains" ? !norm(v).includes(norm(val)) : norm(v) === norm(val);
+    case "list": {
+      const have = v || [];
+      if (r.op === "empty") return !have.length;
+      if (!val?.length) return true;
+      return r.op === "any" ? val.some((x) => have.includes(x)) : r.op === "all" ? val.every((x) => have.includes(x)) : !val.some((x) => have.includes(x));
+    }
+    case "enum":
+      if (!val?.length) return true;
+      return r.op === "in" ? val.includes(v) : !val.includes(v);
+    case "number": {
+      if (r.op === "empty") return v == null;
+      const [a, b] = [parseFloat(val?.[0]), parseFloat(val?.[1])];
+      if (v == null) return false;
+      if (r.op === "gte") return isNaN(a) || v >= a;
+      if (r.op === "lte") return isNaN(a) || v <= a;
+      if (r.op === "eq") return isNaN(a) || v === a;
+      return (isNaN(a) || v >= a) && (isNaN(b) || v <= b);
+    }
+    case "date": {
+      const t = new Date(v).getTime();
+      if (r.op === "last_days") return !val || t >= Date.now() - (+val) * 864e5;
+      if (!val) return true;
+      return r.op === "after" ? t >= new Date(val).getTime() : t <= new Date(val).getTime();
+    }
+    case "bool": return r.op === "yes" ? !!v : !v;
+  }
+  return true;
+}
+const customMatch = (d) => {
+  const { match, rules } = state.filters.custom;
+  return match === "all" ? rules.every((r) => ruleMatch(d, r)) : rules.some((r) => ruleMatch(d, r));
+};
+
+/** Draw the rule rows. Each change updates the rule and re-filters immediately. */
+function renderRules() {
+  const rules = state.filters.custom.rules;
+  $("#matchMode").value = state.filters.custom.match;
+  $("#rules").innerHTML = rules.map((r, i) => {
+    const f = FIELDS[r.field];
+    const fieldSel = `<select data-i="${i}" data-k="field">${Object.entries(FIELDS).map(([k, x]) =>
+      `<option value="${k}"${k === r.field ? " selected" : ""}>${x.label}</option>`).join("")}</select>`;
+    const opSel = `<select data-i="${i}" data-k="op">${OPS[f.type].map(([k, l]) =>
+      `<option value="${k}"${k === r.op ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+    return `<div class="rule">${fieldSel}${opSel}${valueInput(r, i)}<button class="icon" data-del="${i}" title="Remove rule">✕</button></div>`;
+  }).join("") || `<p class="muted small">No rules yet. Click “+ Add rule”. Example: Year is at least 2024 · Region includes any of East Africa.</p>`;
+
+  $$("#rules select[data-k], #rules input[data-k]").forEach((el) => {
+    el.oninput = el.onchange = () => {
+      const r = rules[+el.dataset.i], k = el.dataset.k;
+      if (k === "field") { Object.assign(r, newRule(el.value)); renderRules(); }
+      else if (k === "op") { r.op = el.value; renderRules(); }
+      else if (k === "multi") r.value = [...el.selectedOptions].map((o) => o.value);
+      else if (k === "v0" || k === "v1") { r.value = Array.isArray(r.value) ? r.value : ["", ""]; r.value[k === "v0" ? 0 : 1] = el.value; }
+      else r.value = el.value;
+      renderLibrary();
+    };
+  });
+  $$("#rules [data-opt]").forEach((b) => (b.onclick = () => {
+    const r = rules[+b.dataset.i], o = b.dataset.opt;
+    r.value = r.value?.includes(o) ? r.value.filter((x) => x !== o) : [...(r.value || []), o];
+    b.classList.toggle("on");
+    renderLibrary();
+  }));
+  $$("#rules [data-del]").forEach((b) => (b.onclick = () => { rules.splice(+b.dataset.del, 1); renderRules(); renderLibrary(); }));
+}
+
+/** The input that fits the field type and operator. */
+function valueInput(r, i) {
+  const f = FIELDS[r.field];
+  if (r.op === "empty" || f.type === "bool") return f.type === "bool" ? `<span class="muted small">${f.yes}</span>` : "";
+  if (f.type === "list" || f.type === "enum") {
+    // options as small toggle chips: click to pick / unpick (several allowed)
+    const vals = r.value || [];
+    return `<div class="opts">${f.options().map((o) =>
+      `<button type="button" class="opt${vals.includes(o) ? " on" : ""}" data-i="${i}" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+  }
+  if (f.type === "number") {
+    const [a, b] = r.value || ["", ""];
+    return `<input type="number" data-i="${i}" data-k="v0" value="${esc(a)}" placeholder="${r.field === "year" ? "2024" : "10"}">` +
+      (r.op === "between" ? `<span class="muted small">and</span><input type="number" data-i="${i}" data-k="v1" value="${esc(b)}">` : "");
+  }
+  if (f.type === "date") {
+    return r.op === "last_days"
+      ? `<input type="number" data-i="${i}" data-k="v" value="${esc(r.value || 30)}" min="1">`
+      : `<input type="date" data-i="${i}" data-k="v" value="${esc(r.value || "")}">`;
+  }
+  return `<input type="text" data-i="${i}" data-k="v" value="${esc(r.value || "")}" placeholder="type…">`;
+}
+const newRule = (field = "year") => {
+  const t = FIELDS[field].type;
+  return { field, op: OPS[t][0][0], value: t === "list" || t === "enum" ? [] : t === "number" ? ["", ""] : t === "date" ? 30 : "" };
+};
+
+$("#openCustom").onclick = () => { $("#customPanel").hidden = !$("#customPanel").hidden; renderRules(); renderPresets(); };
+$("#closeCustom").onclick = () => ($("#customPanel").hidden = true);
+$("#addRule").onclick = () => { state.filters.custom.rules.push(newRule()); renderRules(); renderLibrary(); };
+$("#matchMode").onchange = () => { state.filters.custom.match = $("#matchMode").value; renderLibrary(); };
+
+/* Saved filters ("presets") are kept in this browser (localStorage), named by the user. */
+function renderPresets() {
+  const presets = store.get("rl.presets", {});
+  $("#presetSelect").innerHTML = `<option value="">Saved filters…</option>` +
+    Object.keys(presets).sort().map((n) => `<option>${esc(n)}</option>`).join("");
+  $("#deletePreset").disabled = true;
+}
+$("#presetSelect").onchange = () => {
+  const p = store.get("rl.presets", {})[$("#presetSelect").value];
+  $("#deletePreset").disabled = !p;
+  if (!p) return;
+  state.filters.custom = structuredClone(p.custom);
+  state.filters.aspects = new Set(p.aspects || []);
+  state.filters.regions = new Set(p.regions || []);
+  renderRules(); renderLibrary();
+};
+$("#savePreset").onclick = () => {
+  const name = prompt("Name this filter (it includes the selected chips):");
+  if (!name) return;
+  const presets = store.get("rl.presets", {});
+  presets[name] = { custom: state.filters.custom, aspects: [...state.filters.aspects], regions: [...state.filters.regions] };
+  store.set("rl.presets", presets);
+  renderPresets(); $("#presetSelect").value = name;
+};
+$("#deletePreset").onclick = () => {
+  const presets = store.get("rl.presets", {}); delete presets[$("#presetSelect").value];
+  store.set("rl.presets", presets); renderPresets();
+};
+
+// ===================================================================================== 7. Table view
 $$("#browseTable th").forEach((th) => (th.onclick = () => {
   const k = th.dataset.sort;
-  state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : 1 };
-  renderBrowse();
+  state.tableSort = { key: k, dir: state.tableSort.key === k ? -state.tableSort.dir : 1 };
+  renderTable();
 }));
-function renderBrowse() {
-  const t = ($("#browseText").value || "").toLowerCase();
-  const [ty, su, so] = [val("#bfType"), val("#bfSubject"), val("#bfSource")];
-  const { key, dir } = state.sort;
-  const rows = state.docs.filter((d) =>
-    (!ty || d.doc_type === ty) && (!su || d.subject === su || (d.subjects || []).includes(su)) && (!so || d.source_kind === so) &&
-    (!t || [d.title, d.author, d.tags, d.notes, d.rel_path].join(" ").toLowerCase().includes(t)))
-    .sort((a, b) => (a[key] ?? "") > (b[key] ?? "") ? dir : (a[key] ?? "") < (b[key] ?? "") ? -dir : 0);
-  const monthAgo = Date.now() - 30 * 864e5;
-  $("#browseInfo").textContent = `${rows.length} of ${state.docs.length} sources`;
+$("#browseText").oninput = () => renderTable();
+/** The table shows the sources that pass the Library filters, plus its own quick text filter. */
+function renderTable() {
+  const t = norm($("#browseText").value);
+  const { key, dir } = state.tableSort;
+  const val = (d) => Array.isArray(d[key]) ? d[key].join(", ") : d[key] ?? "";
+  const rows = visibleDocs().filter((d) => !t || norm([d.title, d.author, d.tags, d.notes, d.rel_path].join(" ")).includes(t))
+    .sort((a, b) => (val(a) > val(b) ? dir : val(a) < val(b) ? -dir : 0));
+  $("#browseInfo").textContent = `${rows.length} of ${state.docs.length} sources (Library filters apply)`;
   $("#browseTable tbody").innerHTML = rows.map((d) => `
     <tr data-doc="${d.id}">
-      <td class="t">${esc(d.title)} ${new Date(d.first_seen_at) > monthAgo ? '<span class="pill new">new</span>' : ""}</td>
-      <td>${esc(d.doc_type)}</td><td>${esc(d.subject)}</td><td>${esc(d.source_kind)}</td>
-      <td class="num">${d.pages ?? ""}</td><td>${esc(d.published || d.modified || "")}</td>
+      <td class="t">${esc(d.title)}</td><td class="num">${d.year ?? ""}</td><td>${esc(d.doc_type)}</td>
+      <td>${esc((d.aspects || []).join(", "))}</td><td>${esc((d.regions || []).join(", "))}</td>
+      <td class="num">${d.pages ?? ""}</td>
     </tr>`).join("");
   $$("#browseTable tbody tr").forEach((tr) => (tr.onclick = () => openDoc(+tr.dataset.doc)));
 }
 
-// ---------------------------------------------------------------- document drawer
+// ===================================================================================== 8. Document drawer
+/** Show one source: details, tags, its extracted text, and buttons to open the original. */
 async function openDoc(id, chunkId = null) {
   const d = state.byId.get(id);
   if (!d) return;
-  $("#dType").textContent = `${d.doc_type || ""} · ${d.subject || ""}`;
+  $("#dType").textContent = `${formatBadge(d)} · ${d.doc_type || ""}${d.year ? " · " + d.year : ""}`;
   $("#dTitle").textContent = d.title;
+  $("#dTags").innerHTML = `<div class="tile-tags">${(d.aspects || []).map((a) => `<span class="tag" style="--c:${colorOf("aspect", a)}">${esc(a)}</span>`).join("")}
+    ${(d.regions || []).map((r) => `<span class="tag region">${esc(r)}</span>`).join("")}</div>`;
   const fname = (d.rel_path || "").split("/").pop();
   $("#dActions").innerHTML =
-    (d.storage_path ? `<button class="primary" id="dOpen">Open original</button><button id="dDl">Download</button>` : "") +
+    (d.storage_path ? `<button class="primary" id="dOpen">Open original</button><button id="dDl">Download</button>`
+                    : `<span class="muted small">Original file not uploaded yet (text below is searchable).</span>`) +
     (d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener"><button>Open web link ↗</button></a>` : "") +
     `<button id="dAsk">Ask the analyst about this</button>`;
-  const meta = [["File", d.rel_path], ["Format", d.ext], ["Pages", d.pages], ["Date", d.published || d.modified], ["Author / publisher", d.author],
-    ["Other subjects", (d.subjects || []).slice(1).join(", ")], ["Tags", d.tags], ["Notes", d.notes], ["Index status", d.status]];
+  const meta = [["File", d.rel_path], ["Subject", d.subject], ["Pages", d.pages], ["Published", d.published], ["File date", d.modified],
+    ["Author / publisher", d.author], ["Tags", d.tags], ["Notes", d.notes], ["Index status", d.status]];
   $("#dMeta").innerHTML = meta.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
   $("#dText").innerHTML = `<div class="muted small">Loading text…</div>`;
   $("#drawer").hidden = $("#scrim").hidden = false;
 
+  // Originals live in a PRIVATE bucket: we ask Supabase for a link valid 10 minutes.
   const signed = async (download) => {
     const { data, error } = await sb.storage.from(CFG.BUCKET).createSignedUrl(d.storage_path, 600, download ? { download: fname } : undefined);
     if (error) return alert(error.message);
@@ -204,7 +589,11 @@ function closeDrawer() { $("#drawer").hidden = $("#scrim").hidden = true; }
 $("#dClose").onclick = closeDrawer; $("#scrim").onclick = closeDrawer;
 document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
 
-// ---------------------------------------------------------------- analyst
+// ===================================================================================== 9. AI analyst
+function buildAnalystFilters() {
+  const opt = (id, label, list) => `<select id="${id}"><option value="">${label}: all</option>${list.map((v) => `<option>${esc(v)}</option>`).join("")}</select>`;
+  $("#analystFilters").innerHTML = opt("afType", "Type", distinct("doc_type")) + opt("afSubject", "Subject", distinct("subject"));
+}
 $$("#kindSeg button").forEach((b) => (b.onclick = () => setKind(b.dataset.kind)));
 function setKind(k) {
   state.kind = k;
@@ -215,6 +604,7 @@ function setKind(k) {
 setKind("ask");
 $("#question").addEventListener("input", () => { if (!$("#question").value) state.focusDoc = null; });
 
+/** Sends the question to the "analyst" Edge Function (Supabase), which calls Claude and saves the result. */
 $("#runAnalyst").onclick = async () => {
   const question = $("#question").value.trim();
   if (question.length < 3) return $("#question").focus();
@@ -223,19 +613,22 @@ $("#runAnalyst").onclick = async () => {
   const t0 = Date.now();
   $("#analystOut").innerHTML = `<div class="report"><div class="thinking"><div class="spinner"></div><span id="elapsed">Reading the library…</span></div></div>`;
   const timer = setInterval(() => { const el = $("#elapsed"); if (el) el.textContent = `Reading the library and writing the analysis… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
-  const filters = { doc_type: arr(val("#afType")), subject: arr(val("#afSubject")), doc_ids: state.focusDoc ? [state.focusDoc] : null };
+  const sel = (id) => ($(id)?.value ? [$(id).value] : null);
+  const filters = { doc_type: sel("#afType"), subject: sel("#afSubject"), doc_ids: state.focusDoc ? [state.focusDoc] : null };
   const { data, error } = await sb.functions.invoke("analyst", { body: { kind: state.kind, question, depth: $("#deep").checked ? "deep" : "standard", filters } });
   clearInterval(timer);
   btn.disabled = false;
   if (error || data?.error) {
     let msg = data?.error || error.message;
     try { msg = (await error.context.json()).error || msg; } catch { /* keep msg */ }
+    if (/ANTHROPIC_API_KEY/.test(msg)) msg = "The website analyst is not switched on (no Claude API key on the server). Ask the same question in Claude with the research-library-analyst skill: the answer appears in the Insights tab.";
     $("#analystOut").innerHTML = `<div class="report"><p class="msg err">${esc(msg)}</p></div>`;
     return;
   }
   renderReport($("#analystOut"), { kind: state.kind, question, answer_md: data.answer, sources: data.sources, model: data.model, created_at: new Date().toISOString() });
 };
 
+/** Render an analysis (Markdown) with clickable [S1] citations and the list of sources. */
 function renderReport(target, r) {
   const html = DOMPurify.sanitize(marked.parse(r.answer_md || ""))
     .replace(/\[(S\d+)\]/g, (_, sid) => `<a href="#" class="cite" data-sid="${sid}">${sid}</a>`);
@@ -252,7 +645,7 @@ function renderReport(target, r) {
       </div>
       <div class="md">${html}</div>
       ${sources.length ? `<div class="sources"><h3>Sources</h3><ol>${sources.map((s) => `
-        <li data-doc="${s.doc_id}" data-chunk="${s.chunk_id}" id="src-${s.sid}"><span class="sid">${esc(s.sid)}</span>${esc(s.title)}
+        <li data-doc="${s.doc_id}" data-chunk="${s.chunk_id}" id="src-${esc(s.sid)}"><span class="sid">${esc(s.sid)}</span>${esc(s.title)}
         <span class="muted">· ${esc(s.doc_type || "")}${s.page ? " · p. " + s.page : ""}</span></li>`).join("")}</ol></div>` : ""}
     </article>`;
   $$("a.cite", target).forEach((a) => (a.onclick = (e) => {
@@ -265,8 +658,9 @@ function renderReport(target, r) {
   $('[data-act="print"]', target).onclick = () => window.print();
 }
 
-// ---------------------------------------------------------------- insights archive
+// ===================================================================================== 10. Insights
 $("#insightKind").onchange = loadInsights;
+/** List saved analyses (from the website, the Claude skill or the monthly task). */
 async function loadInsights() {
   let q = sb.from("insights").select("id,created_at,kind,question,created_by").order("created_at", { ascending: false }).limit(300);
   if ($("#insightKind").value) q = q.eq("kind", $("#insightKind").value);
@@ -276,7 +670,7 @@ async function loadInsights() {
     <div class="item" data-id="${i.id}">
       <div class="q">${esc(i.question)}</div>
       <div class="muted small">${esc(KIND_LABEL[i.kind] || i.kind)} · ${new Date(i.created_at).toLocaleDateString()} · ${esc(i.created_by || "")}</div>
-    </div>`).join("") || `<div class="empty">No analyses yet. Run one from the AI Analyst tab.</div>`;
+    </div>`).join("") || `<div class="empty">No analyses yet. Ask Claude with the research-library-analyst skill.</div>`;
   $$("#insightList .item").forEach((el) => (el.onclick = () => showInsight(+el.dataset.id, el)));
   if (data[0] && !$("#insightView").innerHTML) showInsight(data[0].id, $("#insightList .item"));
 }
@@ -286,7 +680,8 @@ async function showInsight(id, el) {
   if (data) renderReport($("#insightView"), data);
 }
 
-// ---------------------------------------------------------------- admin
+// ===================================================================================== 11. Admin
+/** Access list + organisation context. The database refuses these changes for non-admins. */
 async function loadAdmin() {
   const { data: users } = await sb.from("allowed_users").select("*").order("email");
   $("#userTable tbody").innerHTML = (users || []).map((u) => `
@@ -315,8 +710,9 @@ $("#runMonthly").onclick = async () => {
   $("#monthlyMsg").className = "msg"; $("#monthlyMsg").textContent = "Writing the note (1-2 minutes)…";
   const { data, error } = await sb.functions.invoke("analyst", { body: { kind: "monthly" } });
   $("#runMonthly").disabled = false;
-  $("#monthlyMsg").className = error || data?.error ? "msg err" : "msg ok";
-  $("#monthlyMsg").textContent = error || data?.error ? (data?.error || error.message) : "Done. See the Insights tab.";
+  const bad = error || data?.error;
+  $("#monthlyMsg").className = bad ? "msg err" : "msg ok";
+  $("#monthlyMsg").textContent = bad ? "Needs a Claude API key on the server. The monthly note is written by the Claude scheduled task instead." : "Done. See the Insights tab.";
 };
 
 boot();

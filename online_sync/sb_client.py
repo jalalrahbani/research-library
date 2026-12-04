@@ -5,9 +5,12 @@ The service-role / secret key bypasses the access rules: keep .env private, neve
 """
 import os
 import sys
+import time
 from urllib.parse import quote
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB_DIR = os.path.dirname(HERE)                       # the library folder
@@ -42,6 +45,16 @@ class Supabase:
             url, key = load_env()
         self.url = url
         self.s = requests.Session()
+        # Automatic retries for flaky connections (Wi-Fi drops, "connection forcibly closed",
+        # Supabase briefly busy). Connection errors are retried for every request: the request
+        # never reached the server, so it is safe. Read timeouts and 5xx answers are retried only
+        # for requests that are safe to repeat (GET, DELETE...). Waits 1.5s, 3s, 6s, 12s... between tries.
+        retry = Retry(total=8, connect=8, read=3, status=4, backoff_factor=1.5,
+                      status_forcelist=(429, 500, 502, 503, 504, 520, 522, 524),
+                      respect_retry_after_header=True, raise_on_status=False)
+        adapter = HTTPAdapter(max_retries=retry)
+        self.s.mount("https://", adapter)
+        self.s.mount("http://", adapter)
         self.s.headers["apikey"] = key
         if not key.startswith("sb_"):                 # legacy JWT keys also go in Authorization
             self.s.headers["Authorization"] = f"Bearer {key}"
@@ -85,12 +98,21 @@ class Supabase:
         self._check(r, f"update {table}")
 
     # ---------------------------------------------------------------- storage
-    def upload(self, key, path, content_type):
-        with open(path, "rb") as fh:
-            r = self.s.post(f"{self.url}/storage/v1/object/{BUCKET}/{quote(key)}", data=fh,
-                            headers={"Content-Type": content_type, "x-upsert": "true",
-                                     "cache-control": "3600"}, timeout=1800)
-        self._check(r, f"upload {key}")
+    def upload(self, key, path, content_type, attempts=4):
+        """Upload one file (x-upsert: replaces an older version). A dropped connection in the
+        middle of a big file is retried from the start, up to `attempts` times."""
+        for attempt in range(1, attempts + 1):
+            try:
+                with open(path, "rb") as fh:
+                    r = self.s.post(f"{self.url}/storage/v1/object/{BUCKET}/{quote(key)}", data=fh,
+                                    headers={"Content-Type": content_type, "x-upsert": "true",
+                                             "cache-control": "3600"}, timeout=(30, 1800))
+                self._check(r, f"upload {key}")
+                return
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt == attempts:
+                    raise
+                time.sleep(5 * attempt)
 
     def remove(self, keys):
         for i in range(0, len(keys), 100):

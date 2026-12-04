@@ -1,8 +1,31 @@
 <!DOCTYPE html>
+<!--
+  Research Library: the page structure (HTML).
+
+  This one file is the whole website. It holds every screen ("view") at once; app.js shows one
+  view at a time by toggling the `hidden` attribute. Nothing here contains data: the sources,
+  passages and analyses are loaded from Supabase by assets/app.js after you sign in.
+
+  Files that make up the site:
+    index.html         this file: layout of every screen
+    assets/styles.css  look and feel (colours, spacing, tiles, timeline...)
+    assets/config.js   public settings: Supabase address + publishable key
+    assets/app.js      all the behaviour: sign-in, loading data, filters, tiles, AI, admin
+
+  Screens (sections with class "view"):
+    view-login     sign-in form (e-mail link)
+    view-denied    signed in, but the e-mail is not on the access list
+    view-library   tiles / timeline of every source + aspect chips + custom filter + text search
+    view-browse    the same sources as a sortable table
+    view-analyst   AI analyst (needs the paid API key; otherwise use the Claude skill)
+    view-insights  archive of saved analyses and monthly notes
+    view-admin     access list, AI organisation context, monthly note
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- keep the site out of search engines: it is private by design -->
   <meta name="robots" content="noindex, nofollow">
   <title>Research Library</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -10,6 +33,7 @@
   <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
+  <!-- ======================= top bar: brand, tabs, signed-in user ======================= -->
   <header class="topbar">
     <div class="brand">
       <span class="mark">RL</span>
@@ -19,8 +43,8 @@
       </div>
     </div>
     <nav class="tabs" id="tabs" hidden>
-      <button data-tab="search" class="active">Search</button>
-      <button data-tab="browse">Browse</button>
+      <button data-tab="library" class="active">Library</button>
+      <button data-tab="browse">Table</button>
       <button data-tab="analyst">AI Analyst</button>
       <button data-tab="insights">Insights</button>
       <button data-tab="admin" id="adminTab" hidden>Admin</button>
@@ -29,7 +53,7 @@
   </header>
 
   <main id="app">
-    <!-- login -->
+    <!-- ======================= sign-in ======================= -->
     <section id="view-login" class="view centered" hidden>
       <div class="card login">
         <h1>Sign in</h1>
@@ -50,22 +74,87 @@
       </div>
     </section>
 
-    <!-- search -->
-    <section id="view-search" class="view" hidden>
+    <!-- ======================= LIBRARY: tiles + timeline + filters ======================= -->
+    <section id="view-library" class="view" hidden>
+      <!-- 1. full-text search across every page of every source -->
       <form class="searchbar" id="searchForm">
-        <input id="q" type="search" placeholder="Search every page of every source, e.g. hotel pipeline Abidjan" autocomplete="off">
-        <select id="qmode" title="Match">
+        <input id="q" type="search" placeholder="Search inside every source, e.g. hotel pipeline Abidjan" autocomplete="off">
+        <select id="qmode" title="How to match the words">
           <option value="and">All words</option>
           <option value="or">Any word</option>
         </select>
         <button class="primary" type="submit">Search</button>
       </form>
-      <div class="filters" id="searchFilters"></div>
-      <div id="searchInfo" class="muted small"></div>
-      <div id="searchResults" class="results"></div>
+
+      <!-- 2. aspect chips (Political, Economic...) and region chips: click to filter -->
+      <div class="chips-block">
+        <div class="chips-label">Aspects</div>
+        <div class="chips" id="aspectChips"></div>
+      </div>
+      <div class="chips-block">
+        <div class="chips-label">Regions</div>
+        <div class="chips" id="regionChips"></div>
+      </div>
+
+      <!-- 3. view controls: tiles/timeline, grouping, sorting, custom filter -->
+      <div class="toolbar">
+        <div class="seg small-seg" id="viewSeg">
+          <button data-view="tiles" class="active">Tiles</button>
+          <button data-view="timeline">Timeline</button>
+        </div>
+        <label class="ctl">Group by
+          <select id="groupBy">
+            <option value="aspects">Aspect</option>
+            <option value="regions">Region</option>
+            <option value="doc_type">Type</option>
+            <option value="subject">Subject</option>
+            <option value="none">No grouping</option>
+          </select>
+        </label>
+        <label class="ctl">Sort
+          <select id="sortBy">
+            <option value="year_desc">Newest first</option>
+            <option value="year_asc">Oldest first</option>
+            <option value="title">Title A–Z</option>
+            <option value="pages">Most pages</option>
+            <option value="added">Recently added</option>
+          </select>
+        </label>
+        <button id="openCustom" class="ghost">Custom filter <span class="badge" id="customBadge" hidden>0</span></button>
+        <button id="clearAll" class="ghost">Clear all</button>
+        <span class="muted small" id="libInfo"></span>
+      </div>
+
+      <!-- 4. custom filter builder (opens below the toolbar) -->
+      <div class="card custom" id="customPanel" hidden>
+        <div class="custom-head">
+          <div>
+            <h3>Custom filter</h3>
+            <p class="muted small">Build your own rules. Combine as many as you like; results update as you type.</p>
+          </div>
+          <div class="row tight">
+            <label class="ctl">Match
+              <select id="matchMode"><option value="all">all rules</option><option value="any">any rule</option></select>
+            </label>
+          </div>
+        </div>
+        <div id="rules"></div>
+        <div class="row">
+          <button id="addRule" class="ghost">+ Add rule</button>
+          <div class="row tight">
+            <select id="presetSelect"><option value="">Saved filters…</option></select>
+            <button id="savePreset" class="ghost">Save as…</button>
+            <button id="deletePreset" class="ghost" disabled>Delete</button>
+            <button id="closeCustom" class="primary">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. results: tiles or timeline -->
+      <div id="libraryOut"></div>
     </section>
 
-    <!-- browse -->
+    <!-- ======================= TABLE (sortable list) ======================= -->
     <section id="view-browse" class="view" hidden>
       <div class="filters" id="browseFilters">
         <input id="browseText" type="search" placeholder="Filter by title, author, tag…">
@@ -74,16 +163,16 @@
       <div class="tablewrap">
         <table class="grid" id="browseTable">
           <thead><tr>
-            <th data-sort="title">Title</th><th data-sort="doc_type">Type</th>
-            <th data-sort="subject">Subject</th><th data-sort="source_kind">Source</th>
-            <th data-sort="pages" class="num">Pages</th><th data-sort="modified">Date</th>
+            <th data-sort="title">Title</th><th data-sort="year" class="num">Year</th>
+            <th data-sort="doc_type">Type</th><th data-sort="aspects">Aspects</th>
+            <th data-sort="regions">Regions</th><th data-sort="pages" class="num">Pages</th>
           </tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </section>
 
-    <!-- analyst -->
+    <!-- ======================= AI ANALYST ======================= -->
     <section id="view-analyst" class="view" hidden>
       <div class="analyst-grid">
         <div class="card">
@@ -101,13 +190,14 @@
             <label class="small"><input type="checkbox" id="deep"> Deep analysis (more sources, stronger model, slower)</label>
             <button class="primary" id="runAnalyst">Run analysis</button>
           </div>
-          <p class="muted small">Answers are grounded in the library only and cite their sources [S1], [S2]… Projections are labelled as hypotheses. Every run is saved under Insights.</p>
+          <p class="muted small">This button needs a Claude API key on the server. Without one, ask the same question in Claude
+            with the <b>research-library-analyst</b> skill: the answer is saved to the Insights tab.</p>
         </div>
         <div id="analystOut"></div>
       </div>
     </section>
 
-    <!-- insights -->
+    <!-- ======================= INSIGHTS archive ======================= -->
     <section id="view-insights" class="view" hidden>
       <div class="filters">
         <select id="insightKind">
@@ -125,7 +215,7 @@
       </div>
     </section>
 
-    <!-- admin -->
+    <!-- ======================= ADMIN ======================= -->
     <section id="view-admin" class="view" hidden>
       <div class="admin-grid">
         <div class="card">
@@ -146,19 +236,20 @@
         </div>
         <div class="card">
           <h2>Monthly intelligence note</h2>
-          <p class="muted small">Runs automatically on the 1st of each month. You can also run it now; it covers sources added in the last 30 days.</p>
+          <p class="muted small">Written by Claude on the 1st of each month (Claude scheduled task) and saved to Insights. This button only works if a Claude API key is set on the server.</p>
           <div class="row"><span class="msg" id="monthlyMsg"></span><button id="runMonthly">Run now</button></div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- document drawer -->
+  <!-- ======================= document drawer (opens from any tile / result) ======================= -->
   <aside id="drawer" class="drawer" hidden>
     <div class="drawer-head">
       <div>
         <div class="eyebrow" id="dType"></div>
         <h2 id="dTitle"></h2>
+        <div id="dTags"></div>
       </div>
       <button class="icon" id="dClose" title="Close">✕</button>
     </div>
