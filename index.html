@@ -15,6 +15,7 @@
   Screens (sections with class "view"):
     view-login     sign-in form (e-mail link)
     view-denied    signed in, but the e-mail is not on the access list
+    view-overview  how the whole system works: diagram, journey of a report, roles, privacy
     view-library   tiles / timeline of every source + aspect chips + custom filter + text search
     view-browse    the same sources as a sortable table
     view-analyst   AI analyst (needs the paid API key; otherwise use the Claude skill)
@@ -43,7 +44,8 @@
       </div>
     </div>
     <nav class="tabs" id="tabs" hidden>
-      <button data-tab="library" class="active">Library</button>
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="library">Library</button>
       <button data-tab="browse">Table</button>
       <button data-tab="analyst">AI Analyst</button>
       <button data-tab="insights">Insights</button>
@@ -71,6 +73,245 @@
         <h1>No access yet</h1>
         <p class="muted">You're signed in as <b id="deniedEmail"></b>, but this e-mail isn't on the library's access list. Ask the library administrator to add you.</p>
         <button id="deniedSignOut">Sign out</button>
+      </div>
+    </section>
+
+    <!-- ======================= OVERVIEW: how the whole system works (diagram + story) =======================
+         Static explainer for new readers (e.g. partners). The four numbers in #ovStats are filled by app.js
+         (renderOverview). The diagram is plain inline SVG: edit the text in place; colours come from styles.css. -->
+    <section id="view-overview" class="view" hidden>
+      <div class="ov-hero">
+        <div>
+          <div class="eyebrow">Overview</div>
+          <h1>How the Research Library works</h1>
+          <p class="ov-lead">Every report, study, article and link shared with the team ends up in one private, searchable
+            library. It is organised automatically, analysed by Claude, and readable on any device by approved people only.
+            Below is the whole system on one page, then the journey of a single report from an e-mail to an insight.</p>
+        </div>
+        <div class="ov-stats" id="ovStats">
+          <div><b id="ovDocs">–</b><span>sources</span></div>
+          <div><b id="ovFiles">–</b><span>originals online</span></div>
+          <div><b id="ovInsights">–</b><span>analyses</span></div>
+          <div><b id="ovSync">–</b><span>last update</span></div>
+        </div>
+      </div>
+
+      <div class="card ov-diagram">
+        <div class="ov-diagram-head">
+          <h2>The system on one page</h2>
+          <span class="muted small">Scroll sideways on a phone</span>
+        </div>
+        <div class="diagram-wrap">
+          <svg viewBox="0 0 1160 700" role="img" aria-labelledby="dgTitle dgDesc" class="diagram">
+            <title id="dgTitle">Research Library architecture</title>
+            <desc id="dgDesc">Sources are saved to a folder on Jalal's PC, synced daily to a private Supabase cloud
+              where they are tagged automatically, read by approved people on the website, and analysed by Claude.</desc>
+            <defs>
+              <marker id="mA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fa"/></marker>
+              <marker id="mI" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fi"/></marker>
+              <marker id="mG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fg"/></marker>
+            </defs>
+
+            <!-- column headings -->
+            <g class="colhead">
+              <circle cx="31" cy="24" r="11"/><text x="31" y="28" class="num">1</text><text x="50" y="29">Collect</text>
+              <circle cx="311" cy="24" r="11"/><text x="311" y="28" class="num">2</text><text x="330" y="29">Sync</text>
+              <circle cx="571" cy="24" r="11"/><text x="571" y="28" class="num">3</text><text x="590" y="29">Store &amp; organise</text>
+              <circle cx="921" cy="24" r="11"/><text x="921" y="28" class="num">4</text><text x="940" y="29">Read &amp; use</text>
+            </g>
+
+            <!-- private cloud background (drawn first so arrows sit on top of it) -->
+            <rect x="560" y="44" width="310" height="406" rx="16" class="cloud"/>
+            <text x="580" y="64" class="cap">PRIVATE CLOUD · SUPABASE</text>
+
+            <!-- 1 · COLLECT -->
+            <rect x="20" y="60" width="230" height="78" rx="10" class="box"/>
+            <text x="36" y="86" class="t">Karim &amp; the team</text>
+            <text x="36" y="106" class="s">share reports, studies, articles,</text>
+            <text x="36" y="122" class="s">e-mails and LinkedIn links</text>
+            <path d="M135,138 V190" class="la" marker-end="url(#mA)"/>
+
+            <rect x="20" y="196" width="230" height="114" rx="10" class="box"/>
+            <text x="36" y="222" class="t">Library folder</text>
+            <text x="36" y="240" class="s">on Jalal's PC (kept in OneDrive)</text>
+            <text x="36" y="262" class="s">Save the file, or add a link</text>
+            <text x="36" y="278" class="s">with the library app.</text>
+            <text x="36" y="298" class="s em">The only manual step.</text>
+
+            <!-- 2 · SYNC -->
+            <path d="M250,253 H294" class="la dash" marker-end="url(#mA)"/>
+            <rect x="300" y="196" width="220" height="150" rx="10" class="box"/>
+            <text x="316" y="222" class="t">Daily sync</text>
+            <text x="316" y="242" class="s">every day at 11:00, or as soon</text>
+            <text x="316" y="258" class="s">as the PC is back on</text>
+            <text x="316" y="282" class="s">• finds new or changed files</text>
+            <text x="316" y="298" class="s">• reads the text (OCR for scans)</text>
+            <text x="316" y="314" class="s">• sends text first, then files</text>
+            <text x="316" y="330" class="s">• missed days catch up</text>
+            <path d="M520,236 H574" class="la" marker-end="url(#mA)"/>
+            <path d="M520,305 H574" class="la" marker-end="url(#mA)"/>
+
+            <!-- 3 · STORE & ORGANISE (private cloud) -->
+
+            <rect x="580" y="76" width="270" height="58" rx="10" class="box"/>
+            <text x="596" y="100" class="t">Gatekeeper</text>
+            <text x="596" y="120" class="s">invite-only · approved e-mails only</text>
+
+            <rect x="580" y="150" width="270" height="104" rx="10" class="box strong"/>
+            <text x="596" y="174" class="t">Database</text>
+            <text x="596" y="194" class="s">every source and its details</text>
+            <text x="596" y="210" class="s">full text of every page, searchable</text>
+            <text x="596" y="226" class="s">in English and French</text>
+            <text x="596" y="242" class="s">saved analyses &amp; monthly notes</text>
+
+            <rect x="580" y="270" width="270" height="70" rx="10" class="box"/>
+            <text x="596" y="294" class="t">Private file store</text>
+            <text x="596" y="314" class="s">original PDFs and e-mails, opened</text>
+            <text x="596" y="330" class="s">through short-lived links</text>
+
+            <rect x="580" y="356" width="270" height="76" rx="10" class="box"/>
+            <text x="596" y="380" class="t">Auto-tagging</text>
+            <rect x="700" y="367" width="92" height="18" rx="9" class="pill"/><text x="746" y="380" class="pilltext">every 15 min</text>
+            <text x="596" y="400" class="s">aspects · regions · year</text>
+            <text x="596" y="416" class="s">and a one-line summary, for every source</text>
+
+            <!-- 4 · READ & USE -->
+            <path d="M850,105 H904" class="li" marker-end="url(#mI)"/>
+            <path d="M850,186 H904" class="li" marker-end="url(#mI)"/>
+            <path d="M850,305 H904" class="li" marker-end="url(#mI)"/>
+
+            <rect x="910" y="76" width="230" height="258" rx="10" class="box strong"/>
+            <text x="926" y="100" class="t">Website</text>
+            <text x="926" y="117" class="s xs">private · works on phone and laptop</text>
+            <g class="tabs-list">
+              <circle cx="931" cy="142" r="3"/><text x="942" y="146" class="s">Overview: this page</text>
+              <circle cx="931" cy="166" r="3"/><text x="942" y="170" class="s">Library: tiles, filters, timeline</text>
+              <circle cx="931" cy="190" r="3"/><text x="942" y="194" class="s">Search inside every document</text>
+              <circle cx="931" cy="214" r="3"/><text x="942" y="218" class="s">Table of all sources</text>
+              <circle cx="931" cy="238" r="3"/><text x="942" y="242" class="s">Insights: Claude's analyses</text>
+              <circle cx="931" cy="262" r="3"/><text x="942" y="266" class="s">Admin: approve people</text>
+            </g>
+            <text x="926" y="316" class="s xs">hosted free on GitHub Pages</text>
+            <path d="M1025,334 V364" class="li" marker-end="url(#mI)"/>
+
+            <rect x="910" y="370" width="230" height="80" rx="10" class="box"/>
+            <text x="926" y="394" class="t">Approved readers</text>
+            <text x="926" y="414" class="s">Karim, partners, the team</text>
+            <text x="926" y="430" class="s">one-time e-mail link, no password</text>
+
+            <!-- INTELLIGENCE (Claude) -->
+            <rect x="290" y="470" width="580" height="210" rx="16" class="ai-zone"/>
+            <text x="306" y="490" class="cap g">INTELLIGENCE · CLAUDE</text>
+
+            <rect x="300" y="502" width="220" height="70" rx="10" class="box"/>
+            <text x="316" y="526" class="t">Jalal asks a question</text>
+            <text x="316" y="546" class="s">in Claude, e.g. "risks of serviced</text>
+            <text x="316" y="562" class="s">apartments in Abidjan?"</text>
+            <path d="M520,537 L574,560" class="lg" marker-end="url(#mG)"/>
+
+            <rect x="300" y="592" width="220" height="76" rx="10" class="box"/>
+            <text x="316" y="616" class="t">Monthly intelligence note</text>
+            <text x="316" y="636" class="s">1st of each month at 08:37</text>
+            <text x="316" y="652" class="s">automatic, nobody has to ask</text>
+            <path d="M520,630 L574,610" class="lg dash" marker-end="url(#mG)"/>
+
+            <rect x="580" y="520" width="270" height="130" rx="10" class="box ai"/>
+            <text x="596" y="544" class="t">Claude analyst</text>
+            <text x="596" y="564" class="s">Jalal's Claude Enterprise account</text>
+            <text x="596" y="580" class="s">+ a private analyst skill</text>
+            <text x="596" y="602" class="s">• searches the best passages</text>
+            <text x="596" y="618" class="s">• writes a cited analysis</text>
+            <text x="596" y="634" class="s">• saves it to the Insights tab</text>
+            <path d="M850,560 H862 V236 H856" class="lg" marker-start="url(#mG)" marker-end="url(#mG)"/>
+            <text x="868" y="482" class="lbl g left">reads</text>
+            <text x="868" y="496" class="lbl g left">&amp; saves</text>
+
+            <!-- SAFETY NETS -->
+            <rect x="20" y="470" width="230" height="210" rx="16" class="safe-zone"/>
+            <text x="36" y="490" class="cap">SAFETY NETS</text>
+            <rect x="34" y="502" width="202" height="76" rx="10" class="box"/>
+            <text x="48" y="526" class="t">Monthly backup</text>
+            <text x="48" y="546" class="s">full copy of the database</text>
+            <text x="48" y="562" class="s">saved on Jalal's PC</text>
+            <rect x="34" y="592" width="202" height="76" rx="10" class="box"/>
+            <text x="48" y="616" class="t">Keep-alive</text>
+            <text x="48" y="636" class="s">GitHub checks in every 3 days</text>
+            <text x="48" y="652" class="s">so the database never sleeps</text>
+
+            <!-- LEGEND -->
+            <rect x="910" y="470" width="230" height="210" rx="16" class="safe-zone"/>
+            <text x="926" y="490" class="cap">HOW TO READ THIS</text>
+            <path d="M926,522 H966" class="la" marker-end="url(#mA)"/><text x="976" y="526" class="s">new research flowing in</text>
+            <path d="M926,556 H966" class="li" marker-end="url(#mI)"/><text x="976" y="560" class="s">people reading the library</text>
+            <path d="M926,590 H966" class="lg" marker-end="url(#mG)"/><text x="976" y="594" class="s">AI analysis</text>
+            <path d="M926,624 H966" class="li dash"/><text x="976" y="628" class="s">runs on a schedule</text>
+            <text x="926" y="660" class="s xs">Only step 1 is done by hand.</text>
+          </svg>
+        </div>
+      </div>
+
+      <h2 class="ov-h2">The journey of one report</h2>
+      <p class="muted ov-sub">What happens, step by step, after Karim e-mails a market report.</p>
+      <ol class="journey">
+        <li><span class="when">Day 1</span><h3>Karim shares a report</h3>
+          <p>A market study arrives by e-mail. Jalal drags the attachment (or the whole e-mail) into the library folder on
+            his PC, or adds the link with the library app. This is the only step anyone does by hand.</p></li>
+        <li><span class="when">Next day, 11:00</span><h3>The PC sends it to the cloud</h3>
+          <p>The daily sync finds the new file, reads its text (scans included), and sends the text to the private
+            database, where it can be searched within minutes. Then it uploads the original file. If the PC was off at
+            11:00, it runs as soon as the PC is back on. Missed days are caught up automatically.</p></li>
+        <li><span class="when">Within 15 minutes</span><h3>It is tagged automatically</h3>
+          <p>The database reads the title and first pages and tags the report with its aspects (economic, business,
+            political…), its region and its year. It writes a one-line summary and shows a green "new" badge for 30 days.</p></li>
+        <li><span class="when">Any time</span><h3>Approved people read it</h3>
+          <p>Karim or a colleague opens the website on a phone or laptop and signs in with a one-time e-mail link. The
+            report appears as a tile, on the timeline, and in search results for any word inside it. One click opens the
+            details and the original file.</p></li>
+        <li><span class="when">On request</span><h3>Claude turns it into insight</h3>
+          <p>When a question comes up, for example "what does this mean for AFREAM?", Jalal asks Claude. Claude searches
+            the whole library, finds the passages from this report and the older sources that connect to it, and writes
+            an analysis. Every fact is cited, and facts are kept apart from projections. The analysis is saved to the
+            Insights tab for everyone with access.</p></li>
+        <li><span class="when">1st of the month, 08:37</span><h3>The monthly note writes itself</h3>
+          <p>Without anyone asking, Claude reviews everything added in the past month, this report included. It writes
+            the monthly intelligence note: what's new, how it connects to earlier research, opportunities and risks, and
+            what to watch next.</p></li>
+        <li><span class="when">1st of the month, 11:00</span><h3>Everything is backed up</h3>
+          <p>The PC saves a full copy of the online database, with the monthly note as a readable document, and keeps
+            the last twelve months.</p></li>
+        <li><span class="when">Every 3 days</span><h3>It stays awake</h3>
+          <p>GitHub quietly checks in with the database so it never goes to sleep, even if the PC stays off for weeks.
+            The website, search, tagging and Claude's notes keep working without the PC. Only newly saved reports wait
+            for it.</p></li>
+      </ol>
+
+      <div class="ov-grid">
+        <div class="card">
+          <h2>Who can do what</h2>
+          <table class="grid compact ov-roles">
+            <thead><tr><th></th><th>Viewer</th><th>Admin</th></tr></thead>
+            <tbody>
+              <tr><td>Browse, filter, search, view the timeline</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Open and download original files</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Read Claude's analyses and monthly notes</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Approve or remove people</td><td>–</td><td>✓</td></tr>
+              <tr><td>Change tags, settings, delete analyses</td><td>–</td><td>✓</td></tr>
+              <tr><td>Add sources (from the library folder)</td><td colspan="2">Jalal's PC</td></tr>
+              <tr><td>Run a new AI analysis</td><td colspan="2">Jalal, through Claude</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h2>How it is kept private</h2>
+          <ul class="ov-list">
+            <li><b>Invite-only.</b> Accounts can only be created for e-mails an admin has approved. Everyone else is refused.</li>
+            <li><b>Locked at the database.</b> Every table checks the access list on every request, so even the website's own
+              code cannot read anything without an approved sign-in.</li>
+            <li><b>Private files.</b> Originals sit in a private store and open through links that expire after a short time.</li>
+            <li><b>No passwords to steal.</b> Sign-in is a one-time link sent to the person's e-mail.</li>
+            <li><b>Keys stay home.</b> The master key lives only on Jalal's PC, outside OneDrive and GitHub.</li>
+          </ul>
+        </div>
       </div>
     </section>
 
@@ -225,7 +466,7 @@
             <select id="newRole"><option value="viewer">Viewer</option><option value="admin">Admin</option></select>
             <button class="primary" type="submit">Add</button>
           </form>
-          <p class="muted small">Added people sign in with their e-mail. Viewers can search, read and use the analyst. Admins can also manage this list.</p>
+          <p class="muted small">Only e-mails on this list can create an account and sign in (invite-only). Viewers can browse, search, download and read analyses. Admins can also manage this list.</p>
           <table class="grid compact" id="userTable"><tbody></tbody></table>
         </div>
         <div class="card">

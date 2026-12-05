@@ -11,7 +11,7 @@
  * HOW THE FILE IS ORGANISED (search for the "====" banners)
  *   1. Setup ............ libraries, Supabase client, small helpers, app state
  *   2. Sign-in .......... e-mail link login, access check, routing between screens
- *   3. Data loading ..... sources (docs) + taxonomy (aspect/region colours) from the database
+ *   3. Data loading ..... sources (docs) + taxonomy (aspect/region colours) + Overview numbers
  *   4. Filtering ........ the one pipeline every view uses: chips + custom rules + text search
  *   5. Library view ..... tiles grouped by aspect/region/type, and the timeline
  *   6. Custom filter .... the rule builder and saved presets
@@ -118,7 +118,7 @@ async function route(session) {
   $("#adminTab").hidden = !state.isAdmin;
   $("#tabs").hidden = false;
   await loadData();
-  showTab(location.hash.replace("#", "") || "library");
+  showTab(location.hash.replace("#", "") || "overview");
 }
 
 $("#loginForm").onsubmit = async (e) => {
@@ -138,10 +138,11 @@ $$("#tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 function showTab(tab) {
   if (tab === "search") tab = "library";                    // old links
   if (tab === "admin" && !state.isAdmin) tab = "library";
-  if (!$(`#view-${tab}`)) tab = "library";
+  if (!$(`#view-${tab}`)) tab = "overview";
   $$(".view").forEach((v) => (v.hidden = v.id !== `view-${tab}`));
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   history.replaceState(null, "", `#${tab}`);
+  if (tab === "overview") renderOverview();
   if (tab === "library") renderLibrary();
   if (tab === "browse") renderTable();
   if (tab === "insights") loadInsights();
@@ -170,9 +171,21 @@ async function loadData() {
   const { data: s } = await sb.from("app_settings").select("value").eq("key", "last_sync").maybeSingle();
   const files = all.filter((d) => d.storage_path).length;
   $("#stats").textContent = `${all.length} sources · ${files} originals online${s?.value ? " · synced " + s.value : ""}`;
+  state.lastSync = s?.value || "";
 
   restoreLibraryControls();
   buildAnalystFilters();
+}
+
+/** Overview tab: fill the four headline numbers above the diagram (the rest of the page is static HTML). */
+async function renderOverview() {
+  const docs = state.docs || [];
+  $("#ovDocs").textContent = docs.length.toLocaleString();
+  $("#ovFiles").textContent = docs.filter((d) => d.storage_path).length.toLocaleString();
+  $("#ovSync").textContent = state.lastSync ? state.lastSync.slice(0, 10) : "–";
+  // head:true asks only for the number of rows, not the rows themselves
+  const { count } = await sb.from("insights").select("id", { count: "exact", head: true });
+  $("#ovInsights").textContent = (count ?? 0).toLocaleString();
 }
 
 // ===================================================================================== 4. Filtering

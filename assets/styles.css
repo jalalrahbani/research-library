@@ -252,3 +252,65 @@ a.cite { text-decoration: none; font-size: 11.5px; font-weight: 600; background:
   .report { border: none; box-shadow: none; padding: 0; }
   a.cite { background: none; color: #000; }
 }
+
+/* ===================================================================== Overview tab
+ * The explainer page: headline numbers, the system diagram (inline SVG), the journey of a report,
+ * roles and privacy. Diagram colours: mahogany = research flowing in, grey = people reading,
+ * green = Claude / AI. Dashed lines = jobs that run on a schedule. */
+.ov-hero { display: grid; grid-template-columns: 1fr auto; gap: 28px; align-items: end; margin-bottom: 22px; }
+.ov-hero h1 { font-size: 30px; margin-bottom: 8px; }
+.ov-lead { max-width: 720px; color: var(--ink-2); font-size: 15px; margin: 0; }
+.ov-stats { display: grid; grid-template-columns: repeat(4, minmax(92px, auto)); gap: 10px; }
+.ov-stats div { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
+.ov-stats b { display: block; font: 600 22px var(--serif); color: var(--accent); }
+.ov-stats span { font-size: 12px; color: var(--muted); }
+.ov-diagram { padding: 18px 18px 8px; }
+.ov-diagram-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.diagram-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.diagram { display: block; width: 100%; min-width: 940px; height: auto; font-family: var(--sans); }
+.diagram .box { fill: #fff; stroke: var(--line); stroke-width: 1.2; }
+.diagram .box.strong { stroke: var(--accent-2); stroke-width: 1.6; }
+.diagram .box.ai { stroke: var(--ok); stroke-width: 1.6; fill: #f3f8f5; }
+.diagram .cloud { fill: #fbf6f3; stroke: var(--accent-2); stroke-width: 1.2; stroke-dasharray: 6 5; }
+.diagram .ai-zone { fill: #f6faf7; stroke: #b9d3c4; stroke-width: 1.2; stroke-dasharray: 6 5; }
+.diagram .safe-zone { fill: #f8f6f4; stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 6 5; }
+.diagram .t { font: 600 14.5px var(--serif); fill: var(--ink); }
+.diagram .s { font-size: 11.8px; fill: var(--ink-2); }
+.diagram .s.xs { font-size: 10.8px; fill: var(--muted); }
+.diagram .s.em { fill: var(--accent); font-weight: 600; }
+.diagram .cap { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; fill: var(--muted); }
+.diagram .cap.g, .diagram .lbl.g { fill: var(--ok); }
+.diagram .lbl { font-size: 10.5px; fill: var(--muted); text-anchor: middle; }
+.diagram .colhead circle { fill: var(--accent); }
+.diagram .colhead text { font: 600 15px var(--serif); fill: var(--ink); }
+.diagram .colhead .num { fill: #fff; font: 600 12px var(--sans); text-anchor: middle; }
+.diagram .pill { fill: var(--accent-soft); }
+.diagram .pilltext { font-size: 10.5px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+.diagram .tabs-list circle { fill: var(--accent-2); }
+.diagram path { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.diagram .la { stroke: var(--accent); } .diagram .fa { fill: var(--accent); }
+.diagram .li { stroke: #8c8480; }        .diagram .fi { fill: #8c8480; }
+.diagram .lg { stroke: var(--ok); }      .diagram .fg { fill: var(--ok); }
+.diagram .dash { stroke-dasharray: 5 4; }
+.ov-h2 { margin-top: 34px; font-size: 22px; }
+.ov-sub { margin: -4px 0 16px; }
+.journey { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.journey li { counter-increment: step; position: relative; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 18px 14px 62px; box-shadow: var(--shadow); }
+.journey li::before { content: counter(step); position: absolute; left: 18px; top: 16px; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent); color: #fff; font: 600 14px var(--serif); }
+.journey h3 { margin: 4px 0 4px; }
+.journey p { margin: 0; color: var(--ink-2); }
+.journey .when { display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft);
+  border-radius: 999px; padding: 2px 10px; }
+.ov-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 26px; }
+.ov-roles td:nth-child(n+2), .ov-roles th:nth-child(n+2) { text-align: center; white-space: nowrap; }
+.ov-list { margin: 0; padding-left: 18px; color: var(--ink-2); }
+.ov-list li { margin-bottom: 8px; }
+@media (max-width: 900px) {
+  .ov-hero { grid-template-columns: 1fr; }
+  .ov-stats { grid-template-columns: repeat(2, 1fr); }
+  .journey, .ov-grid { grid-template-columns: 1fr; }
+}
+.ov-roles tbody tr:hover { background: none; cursor: default; }
+.diagram .lbl.left { text-anchor: start; }
